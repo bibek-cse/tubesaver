@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """TubeSaver: a small local app that saves YouTube links as video, music or images.
 
-Needs: Python 3.10+, ffmpeg, Node.js, and `pip install -U yt-dlp yt-dlp-ejs mutagen`
-Run:   python tubesaver.py      then open http://localhost:8765
+Needs: Python 3.10+, ffmpeg, Node.js 22+ (or Deno), and `pip install -U yt-dlp yt-dlp-ejs mutagen`
+Run:   python tubesaver.py            opens http://localhost:8765
+       python tubesaver.py --setup    Android (Termux): installs everything and adds TubeSaver to Share
+       python tubesaver.py --open URL opens the app with a link filled in
 
 It listens on this device only. Use it for your own uploads, Creative Commons
 videos, and anything you have permission to save.
 """
-import json, os, re, secrets, shutil, subprocess, sys, threading, urllib.error, urllib.request, webbrowser
+import http.client, json, os, re, secrets, shutil, subprocess, sys, threading, time
+import urllib.error, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -16,6 +19,11 @@ TOKEN = secrets.token_urlsafe(24)
 HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 _termux = Path.home() / "storage" / "downloads"
 OUT = Path(os.environ.get("TUBESAVER_DIR") or (_termux if _termux.exists() else Path.home() / "Downloads") / "TubeSaver")
+HOME = Path.home() / ".tubesaver"
+# Tools installed beside Python (such as Deno in a virtual environment) should be found too.
+os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
+TERMUX = "com.termux" in os.environ.get("PREFIX", "")
+PACKAGES = ["yt-dlp", "yt-dlp-ejs", "mutagen"]
 YTDLP = [sys.executable, "-m", "yt_dlp", "--ignore-config"]
 LINK = re.compile(r"https://www\.youtube\.com/(?:watch\?v=([\w-]{11})(?:&list=([\w-]{2,80}))?|playlist\?list=([\w-]{2,80}))", re.A)
 TIME = re.compile(r"\d{1,4}(:\d{2}){0,2}", re.A)
@@ -27,6 +35,8 @@ ALLOWED = {
     "img": {"maxresdefault", "sddefault", "hqdefault", "mqdefault", "oardefault", "hq1", "hq2", "hq3"},
 }
 JOBS, SLOTS = {}, threading.Semaphore(2)
+STEADY = ["--retries", "15", "--fragment-retries", "15", "--extractor-retries", "3", "--retry-sleep", "exp=1:10",
+          "--socket-timeout", "20", "--concurrent-fragments", "4"]
 
 
 class Bad(Exception):
@@ -83,13 +93,115 @@ def build_args(o, vid, plist):
     return a + ["--js-runtimes", "node"]
 
 
-def explain(text):
+# What YouTube says, what to tell the person, and whether trying again could help.
+REASONS = [
+    ("not a bot", "YouTube is refusing this network for now. Wait a while, then try again.", False),
+    ("confirm your age", "This video is age-restricted, and TubeSaver doesn't sign in, so it can't open it.", False),
+    ("private video", "This video is private.", False),
+    ("members-only", "This video is for channel members only.", False),
+    ("join this channel", "This video is for channel members only.", False),
+    ("requires payment", "This is a paid video.", False),
+    ("drm protected", "This video is DRM-protected, so it can't be saved.", False),
+    ("does not pass filter", "This is live or hasn't started yet. Try again after it ends.", False),
+    ("live event will begin", "This hasn't started yet. Try again after it ends.", False),
+    ("premieres in", "This hasn't premiered yet. Try again later.", False),
+    ("in your country", "The owner has blocked this video in your country.", False),
+    ("has been removed", "This video has been removed from YouTube.", False),
+    ("account associated with this video has been terminated", "This video's channel no longer exists.", False),
+    ("no space left", "Your device is out of storage. Free some space and try again.", False),
+    ("permission denied", "TubeSaver can't write to the Downloads folder. On Android, run: termux-setup-storage", False),
+    ("no module named yt_dlp", "The download engine is missing. Run: pip install -U yt-dlp yt-dlp-ejs mutagen", True),
+    ("name resolution", "No internet connection.", True),
+    ("getaddrinfo", "No internet connection.", True),
+    ("failed to resolve", "No internet connection.", True),
+    ("video unavailable", "YouTube says this video is unavailable.", False),
+]
+
+
+def diagnose(text):
+    """Returns (message, worth_retrying)."""
+    low = text.lower().replace("\u2019", "'")
     errors = [line for line in text.splitlines() if line.startswith("ERROR")]
-    if "No module named yt_dlp" in text:
-        return "yt-dlp is missing. Run: pip install -U yt-dlp yt-dlp-ejs mutagen"
+    look = "\n".join(errors).lower().replace("\u2019", "'") or low
+    for sign, message, again in REASONS:
+        if sign in look or (sign in low and sign in ("does not pass filter", "no module named yt_dlp")):
+            return message, again
     if not errors:
-        return "The download stopped. Update yt-dlp and try again."
-    return re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?([\w-]{11}:\s*)?", "", errors[-1])[:300]
+        return "The download stopped before it finished.", True
+    return re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?([\w-]{11}:\s*)?", "", errors[-1])[:300], True
+
+
+# The engine is never updated while something is using it.
+BUSY = threading.Condition()
+USERS, UPDATING, LAST_UPDATE = 0, False, 0.0
+
+
+class using_engine:
+    def __enter__(self):
+        global USERS
+        with BUSY:
+            BUSY.wait_for(lambda: not UPDATING, timeout=240)
+            USERS += 1
+
+    def __exit__(self, *_):
+        global USERS
+        with BUSY:
+            USERS -= 1
+            BUSY.notify_all()
+
+
+def update_engine(min_age):
+    """Gets the newest yt-dlp. Most sudden YouTube failures are fixed this way."""
+    global UPDATING, LAST_UPDATE
+    if os.environ.get("TUBESAVER_NO_UPDATE"):
+        return False
+    stamp = HOME / "updated"
+    last = max(LAST_UPDATE, stamp.stat().st_mtime if stamp.exists() else 0)
+    with BUSY:
+        if UPDATING or USERS or time.time() - last < min_age:
+            return False
+        UPDATING = True
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-U", "-q", "--disable-pip-version-check", *PACKAGES],
+                           capture_output=True, text=True, timeout=200)
+        if r.returncode == 0:
+            HOME.mkdir(exist_ok=True)
+            stamp.touch()
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    finally:
+        with BUSY:
+            UPDATING, LAST_UPDATE = False, time.time()
+            BUSY.notify_all()
+
+
+def runtime_ok():
+    for name, least in (("deno", (2, 3)), ("node", (22, 0))):
+        if shutil.which(name):
+            try:
+                out = subprocess.run([name, "--version"], capture_output=True, text=True, timeout=15).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            m = re.search(r"(\d+)\.(\d+)", out)
+            if m and (int(m[1]), int(m[2])) >= least:
+                return True
+    return False
+
+
+def health(_body):
+    problems = []
+    if not shutil.which("ffmpeg"):
+        problems.append("ffmpeg is missing, so videos can't be put together.")
+    if not runtime_ok():
+        problems.append("Node.js 22 or newer is missing, so many videos will fail.")
+    with using_engine():
+        r = subprocess.run([sys.executable, "-c", "import yt_dlp, yt_dlp_ejs"], capture_output=True)
+    if r.returncode:
+        problems.append("The download engine is incomplete. Run: pip install -U yt-dlp yt-dlp-ejs mutagen")
+    if TERMUX and not _termux.exists():
+        problems.append("Termux can't reach your Downloads folder yet. Run: termux-setup-storage")
+    return {"problems": problems}
 
 
 def info(body):
@@ -97,12 +209,13 @@ def info(body):
     if not vid:
         return {"title": "Playlist", "by": "", "dur": 0, "max": 0}
     try:
-        r = subprocess.run(YTDLP + ["-J", "--no-playlist", "--js-runtimes", "node", f"https://www.youtube.com/watch?v={vid}"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        with using_engine():
+            r = subprocess.run(YTDLP + ["-J", "--no-playlist", "--js-runtimes", "node", f"https://www.youtube.com/watch?v={vid}"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
     except subprocess.TimeoutExpired:
         raise Bad("YouTube took too long to answer. Try again.")
     if r.returncode:
-        raise Bad(explain(r.stderr))
+        raise Bad(diagnose(r.stderr)[0])
     d = json.loads(r.stdout)
     sizes = [min(f["height"], f.get("width") or f["height"]) for f in d.get("formats") or []
              if f.get("height") and f.get("vcodec") not in (None, "none")]
@@ -120,51 +233,98 @@ def run_image(job, vid, name):
         path = OUT / f"{vid} {n}.jpg"
         path.write_bytes(data)
         note = "" if n == name else " (that size isn't offered, so this is the medium cover)"
-        job.update(state="done", pct=100, text=f"Saved to {path}{note}")
+        job.update(state="done", pct=100, text=f"Saved to {path}{note}", files=[str(path)])
         return
     raise Bad("YouTube has no image for this link.")
 
 
-def run_media(job, url, o, plist):
-    name = "%(playlist_title).80B/%(playlist_index)03d %(title).150B [%(id)s].%(ext)s" if plist else "%(title).150B [%(id)s].%(ext)s"
-    cmd = YTDLP + build_args(o, None, plist) + [
+def label(o):
+    """Goes in the file name, so different qualities of one video don't collide."""
+    if o["k"] == "music":
+        parts = [o["br"] + "k"] if o["af"] == "mp3" else []
+    else:
+        parts = [o["q"] if o["q"] == "best" else o["q"] + "p"] + (["silent"] if o["snd"] == "off" else [])
+    if o.get("from") or o.get("to"):
+        parts.append(f"{o.get('from') or '0'}-{o.get('to') or 'end'}".replace(":", "."))
+    return " ".join([""] + parts)
+
+
+def attempt(job, url, o, plist):
+    """Runs yt-dlp once. Returns (exit code, saved files, its output)."""
+    name = "%(title).150B [%(id)s]" + label(o) + ".%(ext)s"
+    if plist:
+        name = "%(playlist_title).80B/%(playlist_index)03d " + name
+    cmd = YTDLP + build_args(o, None, plist) + STEADY + [
         "--newline", "--no-quiet", "--progress", "--no-simulate", "--no-colors", "--windows-filenames", "--no-mtime",
-        "--force-overwrites", "--progress-template",
+        "--match-filters", "live_status!=?is_live & live_status!=?is_upcoming", "--progress-template",
         "download:@P %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s %(progress._speed_str)s",
         "--print", "after_move:@F %(filepath)s", "-P", str(OUT), "-o", name, url]
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env)
-    job["proc"] = p
-    if job["stop"]:
-        p.terminate()
     tail, files = [], []
-    for line in p.stdout:
-        line = line.rstrip()
-        if line.startswith("@P "):
-            part = line.split(None, 3)
-            try:
-                job["pct"] = round(min(99, 100 * float(part[1]) / float(part[2])), 1)
-                job["text"] = f"{job['pct']:.0f}% at {part[3].strip()}" if len(part) > 3 else f"{job['pct']:.0f}%"
-            except (ValueError, IndexError, ZeroDivisionError):
-                job["text"] = "Downloading…"
-        elif line.startswith("@F "):
-            files.append(line[3:])
+    with using_engine():
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env)
+        job["proc"] = p
+        if job["stop"]:
+            p.terminate()
+        for line in p.stdout:
+            line = line.rstrip()
+            if line.startswith("@P "):
+                part = line.split(None, 3)
+                try:
+                    job["pct"] = round(min(99, 100 * float(part[1]) / float(part[2])), 1)
+                    job["text"] = f"{job['pct']:.0f}% at {part[3].strip()}" if len(part) > 3 else f"{job['pct']:.0f}%"
+                except (ValueError, IndexError, ZeroDivisionError):
+                    job["text"] = "Downloading…"
+            elif line.startswith("@F "):
+                files.append(line[3:])
+            else:
+                tail = (tail + [line])[-80:]
+                if line.startswith(("[Merger]", "[ExtractAudio]", "[VideoRemuxer]", "[EmbedThumbnail]", "[EmbedSubtitle]")):
+                    job["text"] = "Finishing the file…"
+        return p.wait(), files, "\n".join(tail)
+
+
+def simpler(o):
+    """The same request without the parts most likely to be missing for a video."""
+    s = {**o, "sub": "none", "art": "no", "snd": "on"}
+    if s["fmt"] == "webm":
+        s["fmt"] = "mp4"
+    return s
+
+
+def run_media(job, url, o, plist):
+    note, tried_update, tried_simple = "", False, False
+    while True:
+        code, files, out = attempt(job, url, o, plist)
+        if job["stop"]:
+            job.update(state="stop", text="Cancelled")
+            return
+        if files:
+            break
+        why, again = diagnose(out)
+        extras = "subtitles" in why.lower() or "format is not available" in why.lower()
+        if not again:
+            raise Bad(why)
+        if not extras and not tried_update:
+            tried_update = True
+            job.update(pct=0, text="That didn't work. Updating the engine and trying again…")
+            update_engine(600)
+            time.sleep(2)
+        elif not tried_simple and simpler(o) != o:
+            tried_simple = True
+            o, note = simpler(o), " The options you picked weren't available, so this is the plain version."
+            job.update(pct=0, text="Trying a simpler version…")
         else:
-            tail = (tail + [line])[-60:]
-            if line.startswith(("[Merger]", "[ExtractAudio]", "[VideoRemuxer]", "[EmbedThumbnail]", "[EmbedSubtitle]")):
-                job["text"] = "Finishing the file…"
-    code = p.wait()
-    if job["stop"]:
-        job.update(state="stop", text="Cancelled")
-        return
-    if not files:
-        raise Bad(explain("\n".join(tail)))
+            raise Bad(why)
     if shutil.which("termux-media-scan"):
-        subprocess.run(["termux-media-scan", *files], capture_output=True)
+        try:
+            subprocess.run(["termux-media-scan", *files], capture_output=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            pass
     text = f"Saved to {files[0]}" if len(files) == 1 else f"Saved {len(files)} files to {Path(files[0]).parent}"
     if code:
-        text += ". Some parts failed: " + explain("\n".join(tail))
-    job.update(state="done", pct=100, text=text)
+        text += ". Some parts failed: " + diagnose(out)[0]
+    job.update(state="done", pct=100, text=text + note, files=files)
 
 
 def work(job, url, o, vid, plist):
@@ -184,39 +344,75 @@ def work(job, url, o, vid, plist):
             job.update(state="err", text=f"Something went wrong: {e}")
 
 
+def launch(job):
+    threading.Thread(target=work, args=(job, job["url"], job["o"], *read_link(job["url"])), daemon=True).start()
+
+
 def get(body):
-    vid, plist = read_link(body.get("url"))
+    vid, _ = read_link(body.get("url"))
     o = read_options(body.get("o"))
     if o["k"] == "image" and not vid:
         raise Bad("A playlist link has no single image. Paste a video link.")
     if o["k"] != "image" and not shutil.which("ffmpeg"):
         raise Bad("ffmpeg is missing. Install it, then start the app again.")
     job_id = secrets.token_hex(8)
-    job = JOBS[job_id] = {"state": "run", "pct": 0, "text": "Waiting…", "stop": False, "proc": None}
-    threading.Thread(target=work, args=(job, body["url"], o, vid, plist), daemon=True).start()
-    return {"id": job_id}
+    job = JOBS[job_id] = {"id": job_id, "name": str(body.get("name") or "YouTube")[:200], "url": body["url"], "o": o,
+                          "state": "run", "pct": 0, "text": "Waiting…", "stop": False, "proc": None, "files": []}
+    launch(job)
+    return show(job)
 
 
-def job_state(body):
+def show(job):
+    return {k: job[k] for k in ("id", "name", "state", "pct", "text")}
+
+
+def find(body):
     job = JOBS.get(str(body.get("id")))
     if not job:
         raise Bad("That download is no longer listed.")
-    return {k: job[k] for k in ("state", "pct", "text")}
+    return job
 
 
 def cancel(body):
-    job = JOBS.get(str(body.get("id")))
-    if job:
-        job["stop"] = True
-        if job["proc"] and job["proc"].poll() is None:
-            job["proc"].terminate()
-    return {"ok": True}
+    job = find(body)
+    job["stop"] = True
+    if job["proc"] and job["proc"].poll() is None:
+        job["proc"].terminate()
+    return show(job)
 
 
-ROUTES = {"/api/info": info, "/api/get": get, "/api/job": job_state, "/api/cancel": cancel}
+def retry(body):
+    job = find(body)
+    if job["state"] in ("err", "stop"):
+        job.update(state="run", pct=0, text="Waiting…", stop=False, proc=None)
+        launch(job)
+    return show(job)
+
+
+def play(body):
+    job = find(body)
+    path = Path(job["files"][0]) if job["files"] else None
+    if not path or not path.exists():
+        raise Bad("The file has been moved or deleted.")
+    if len(job["files"]) > 1:
+        path = path.parent
+    if os.name == "nt":
+        os.startfile(path)
+    else:
+        tool = next((t for t in ("termux-open", "open", "xdg-open") if shutil.which(t)), None)
+        if not tool:
+            raise Bad(f"Open it from your files: {path}")
+        subprocess.Popen([tool, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return show(job)
+
+
+ROUTES = {"/api/info": info, "/api/get": get, "/api/cancel": cancel, "/api/retry": retry, "/api/play": play, "/api/health": health,
+          "/api/job": lambda b: show(find(b)), "/api/jobs": lambda b: {"jobs": [show(j) for j in reversed(JOBS.values())]}}
 
 
 class Handler(BaseHTTPRequestHandler):
+    server_version = "TubeSaver"
+
     def log_message(self, *_):
         pass
 
@@ -362,6 +558,7 @@ main.band{padding-top:8px}
 #tune p{font-size:14px;color:var(--soft);margin-top:8px}
 </style>
 <main class="band"><div class="in">
+<p id="warn" role="status" hidden></p>
 <h2 id="mixh">Ready-made combinations</h2>
 <div id="mix"></div>
 <div id="jobs" aria-live="polite"></div>
@@ -373,8 +570,12 @@ main.band{padding-top:8px}
 <style>
 #jobs{display:grid;gap:10px}#jobs:not(:empty){margin:28px 0}
 .job{background:var(--card);border-radius:14px;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
-.job b{font-weight:500}.job small{color:var(--soft);font-size:14px;overflow-wrap:anywhere;grid-column:1}.job button{grid-row:1/3;grid-column:2;border:1px solid #3a3541;background:none;border-radius:999px;padding:0 16px}
+.job b{font-weight:500}.job small{color:var(--soft);font-size:14px;overflow-wrap:anywhere;grid-column:1}.job button{border:1px solid #3a3541;background:none;border-radius:999px;padding:0 16px}
 .job i{grid-column:1/-1;height:3px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px}.job i::before{content:"";display:block;height:100%;width:var(--p,0%);background:var(--f);box-shadow:0 0 12px var(--f);transition:width .6s}
+#copy{margin:10px 0 24px;border:1px solid #57505f;background:none;border-radius:999px;padding:0 18px}
+#hint{font-size:14px;color:var(--soft);border-top:1px solid var(--line);padding-top:16px}#hint a{color:var(--f)}
+#warn{border:1px solid var(--f);border-radius:14px;padding:14px 16px;margin-bottom:28px;font-size:15px}
+.job div{grid-row:1/3;grid-column:2}
 #cmdbox p{color:var(--soft);font-size:15px;margin:4px 0 12px;max-width:66ch}
 pre{background:#08070a;border:1px solid var(--line);color:#d9d2dc;border-radius:12px;padding:14px 16px;margin:0;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 #dock{position:sticky;bottom:0;z-index:2;background:#0b0a0d;border-top:1px solid var(--line);padding:12px max(5vw,16px)}
@@ -384,9 +585,10 @@ pre{background:#08070a;border:1px solid var(--line);color:#d9d2dc;border-radius:
 #dock .go::after{content:"";position:absolute;inset:0 auto 0 0;width:40%;background:linear-gradient(90deg,transparent,#ffffff8c,transparent);transform:translateX(-120%) skewX(-18deg);animation:shine 6s 2s infinite}@keyframes shine{0%,78%{transform:translateX(-120%) skewX(-18deg)}100%{transform:translateX(320%) skewX(-18deg)}}
 @media(max-width:480px){#dock .go{padding:12px 18px}}
 </style>
-<details id="cmdbox"><summary>Your download command</summary><p>It updates as you choose. Paste it into a terminal that has yt-dlp and ffmpeg.</p><pre id="cmd"></pre></details>
+<details id="cmdbox"><summary>Your download command</summary><p>It updates as you choose. Paste it into a terminal that has yt-dlp and ffmpeg.</p><pre id="cmd"></pre><button id="copy">Copy command</button></details>
+<p id="hint">Downloads run in the TubeSaver app on this device. <a href="https://github.com/bibek-cse/tubesaver#readme">Set it up once</a>, then Download opens it with your choices.</p>
 </div></main>
-<div id="dock"><div class="in"><div id="sum" aria-live="polite"><b></b><span></span></div><button class="go" id="act">Copy command</button><a class="go" id="open" target="_blank" rel="noopener" hidden>Open image</a></div></div>
+<div id="dock"><div class="in"><div id="sum" aria-live="polite"><b></b><span></span></div><button class="go" id="act">Download</button><a class="go" id="open" target="_blank" rel="noopener" hidden>Open image</a></div></div>
 
 <script>
 {
@@ -476,8 +678,9 @@ const draw=()=>{
  $('cutmsg').textContent=cutOK()?'Leave both empty for the whole thing.':'Use times like 1:20, with To later than From.';
  $('from').classList.toggle('bad',!cutOK());$('to').classList.toggle('bad',!cutOK());
  dock()};
+const pack=()=>{const {k,q,fmt,snd,sub,af,br,art,img,from,to}=S;return{k,q,fmt,snd,sub,af,br,art,img,from,to}};
 const dock=()=>{
- const im=S.k==='image',mu=S.k==='music',ok=L&&(im?L.id:cutOK());
+ const im=S.k==='image',mu=S.k==='music',ok=!!L&&!!(im?L.id:cutOK());
  let a,b;
  if(im){a=IMG[S.img][0];b='JPG, '+IMG[S.img][1]}
  else{
@@ -486,9 +689,9 @@ const dock=()=>{
   a=mu?S.af.toUpperCase()+(S.af==='mp3'?', '+S.br+' kbps':''):S.fmt.toUpperCase()+', '+Q.find(x=>x[0]===S.q)[1]+(S.snd==='off'?', silent':'');
   b=(cut?'Part only. ':'')+(rate?(len>0?'About '+Math.max(1,Math.round(rate*len/60))+' MB':'About '+Math.max(1,Math.round(rate))+' MB a minute'):'Size depends on the video')}
  $('sum').children[0].textContent=L?a:'No link yet';$('sum').children[1].textContent=L?b:'Paste a YouTube link above';
- $('open').hidden=token||!im||!ok;if(im&&ok)$('open').href=imgURL(S.img);
- $('act').hidden=!token&&im&&ok;$('act').disabled=!ok;$('act').style.opacity=ok?1:.45;
- $('act').textContent=token?'Download':'Copy command';
+ $('open').hidden=token||!ok;if(ok&&!token){$('open').href=im?imgURL(S.img):'http://localhost:8765/#'+encodeURIComponent(JSON.stringify({...pack(),url:link()}));$('open').textContent=im?'Open image':'Download'}
+ $('act').hidden=!token&&!!ok;$('act').disabled=!ok;$('act').style.opacity=ok?1:.45;
+ $('hint').hidden=!!token||im;
  $('cmdbox').hidden=im||!ok||!!token;if(!im&&ok)$('cmd').textContent=command()};
 
 const api=async(p,body)=>{const r=await fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json','X-TubeSaver':token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw Error(j.error||'Something went wrong');return j};
@@ -506,24 +709,25 @@ const read=(pick=true)=>{
    catch(e){if(n!==seq)return;$('say').textContent=e.message}draw()},400)}
  draw()};
 
-const jobRow=j=>`<div class="job"><b>${esc(j.name)}</b><small>${esc(j.text||'')}</small>${j.state==='run'?`<button data-x="${esc(j.id)}">Cancel</button>`:''}<i style="--p:${+j.pct||0}%"></i></div>`;
-const showJobs=()=>$('jobs').innerHTML=jobs.length?'<h2>Downloads</h2>'+jobs.map(jobRow).join(''):'';
+const jobBtn=(a,j,t)=>`<button data-a="${a}" data-x="${esc(j.id)}">${t}</button>`;
+const jobRow=j=>`<div class="job"><b>${esc(j.name)}</b><small>${esc(j.text||'')}</small><div>${j.state==='run'?jobBtn('cancel',j,'Cancel'):j.state==='done'?jobBtn('play',j,'Open'):jobBtn('retry',j,'Try again')}</div><i style="--p:${+j.pct||0}%"></i></div>`;
+let drawn='';
+const showJobs=()=>{const h=jobs.length?'<h2>Downloads</h2>'+jobs.map(jobRow).join(''):'';if(h!==drawn)$('jobs').innerHTML=drawn=h};
 let polling=false;
-const poll=async()=>{if(polling)return;polling=true;
+const poll=async()=>{if(polling)return;polling=true;let miss=0;
  while(jobs.some(j=>j.state==='run')){await new Promise(r=>setTimeout(r,700));
-  for(const j of jobs)if(j.state==='run')try{Object.assign(j,await api('job',{id:j.id}))}catch(e){j.state='err';j.text='Lost contact with the app. Is it still running?'}
+  try{jobs=(await api('jobs',{})).jobs;miss=0}catch{if(++miss>6){jobs.forEach(j=>{if(j.state==='run'){j.state='err';j.text='Lost contact with the app. Start TubeSaver again and reload this page.'}})}}
   showJobs()}polling=false};
 const flash=(b,t)=>{const o=b.textContent;b.textContent=t;setTimeout(()=>{if(b.textContent===t)b.textContent=o},1800)};
 const copy=async(b,t)=>{try{await navigator.clipboard.writeText(t);flash(b,'Copied')}catch{flash(b,'Select and copy it')}};
 
-$('act').onclick=async()=>{if(!L)return;
- if(!token)return copy($('act'),command());
- const {k,q,fmt,snd,sub,af,br,art,img,from,to}=S;
- try{const r=await api('get',{url:link(),o:{k,q,fmt,snd,sub,af,br,art,img,from,to}});
-  jobs.unshift({id:r.id,name:(info?.title||'YouTube '+(L.id||'playlist'))+' ('+$('sum').children[0].textContent+')',state:'run',text:'Starting…',pct:0});showJobs();$('jobs').scrollIntoView({block:'center'});poll()}
- catch(e){$('say').textContent=e.message;$('url').focus()}};
+$('copy').onclick=()=>copy($('copy'),command());
+$('act').onclick=async()=>{if(!L||!token)return;
+ try{const r=await api('get',{url:link(),name:(info?.title||'YouTube '+(L.id||'playlist'))+' ('+$('sum').children[0].textContent+')',o:pack()});
+  jobs.unshift(r);showJobs();$('jobs').scrollIntoView({block:'center'});poll()}
+ catch(e){$('say').textContent=e.message;scrollTo({top:0})}};
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
- if(b.dataset.x)return void api('cancel',{id:b.dataset.x}).catch(()=>{});
+ if(b.dataset.x)return void api(b.dataset.a,{id:b.dataset.x}).then(r=>{jobs=jobs.map(j=>j.id===r.id?r:j);showJobs();poll()}).catch(e=>{const j=jobs.find(j=>j.id===b.dataset.x);if(j)j.text=e.message;showJobs()});
  let sel;
  if(b.dataset.m){Object.assign(S,MIX[S.k][b.dataset.m][2]);$('from').value=S.from;$('to').value=S.to;sel=`[data-m="${b.dataset.m}"]`}
  else if(b.dataset.g){S[b.dataset.g]=b.dataset.v;sel=`[data-g="${b.dataset.g}"][data-v="${b.dataset.v}"]`}
@@ -534,11 +738,25 @@ $('clr').onclick=async()=>{let t='';if(token&&!$('url').value)try{t=await naviga
 for(const i of['from','to'])$(i).oninput=()=>{S[i]=$(i).value.trim();draw();keep()};
 
 const keep=()=>{try{localStorage.reelkeep=JSON.stringify({...S,url:''})}catch{}window.claude?.hot?.snapshot(()=>({S}))};
-const start=d=>{try{const o=JSON.parse(localStorage.reelkeep||'{}');for(const g of['q','fmt','snd','sub','af','br','art'])if(GROUPS[g][1].some(x=>x[0]===o[g]))S[g]=o[g];}catch{}
+// A link can arrive from the phone's Share menu or from the website: a bare link, or a link with choices.
+const arrive=()=>{
+ let t='',o={};
+ if(location.hash.length>1)try{t=decodeURIComponent(location.hash.slice(1));if(t[0]==='{'){o=JSON.parse(t);t=String(o.url||'')}}catch{t=''}
+ else{const q=new URLSearchParams(location.search);t=['url','text','title'].map(k=>q.get(k)||'').join(' ')}
+ const m=t.match(/https?:\/\/\S+/);if(!m||!parse(m[0]))return false;
+ history.replaceState(null,'',location.pathname);$('url').value=m[0];read();
+ if(KINDS.some(x=>x[0]===o.k)){S.k=o.k;for(const g of['q','fmt','snd','sub','af','br','art'])if(GROUPS[g][1].some(x=>x[0]===o[g]))S[g]=o[g];
+  if(IMG[o.img])S.img=o.img;for(const g of['from','to'])if(okT(String(o[g]||'')))$(g).value=S[g]=String(o[g]||'');if(L.list&&L.id)S.list='all'}
+ draw();if(token)$('act').focus({preventScroll:true});return true};
+addEventListener('hashchange',arrive);
+const start=d=>{try{const o=JSON.parse(localStorage.reelkeep||'{}');for(const g of['q','fmt','snd','sub','af','br','art'])if(GROUPS[g][1].some(x=>x[0]===o[g]))S[g]=o[g]}catch{}
  const had=d?.S;if(had)Object.assign(S,had);
  $('url').value=S.url;$('from').value=S.from;$('to').value=S.to;
  $('getlink').hidden=!!token;
- read(!had)};
+ if(!arrive())read(!had);
+ if(token){api('jobs',{}).then(r=>{jobs=r.jobs;showJobs();poll()}).catch(()=>{});
+  api('health',{}).then(r=>{$('warn').hidden=!r.problems.length;$('warn').textContent=r.problems.join(' ')}).catch(()=>{})}
+ if(/\.github\.io$/.test(location.hostname)){const l=document.createElement('link');l.rel='manifest';l.href='manifest.webmanifest';document.head.append(l);navigator.serviceWorker?.register('sw.js').catch(()=>{})}};
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
 }
 </script>
@@ -546,15 +764,77 @@ window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.ho
 </html>
 '''
 
-if __name__ == "__main__":
+def running():
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=3)
+        c.request("GET", "/", headers={"Host": f"localhost:{PORT}"})
+        return (c.getresponse().getheader("Server") or "").startswith("TubeSaver")
+    except OSError:
+        return False
+
+
+def show_page(shared=""):
+    if os.environ.get("TUBESAVER_NO_BROWSER"):
+        return
+    link = re.search(r"https?://\S+", shared)
+    address = f"http://localhost:{PORT}/" + ("#" + urllib.parse.quote(link[0], safe="") if link else "")
+    if shutil.which("termux-open-url"):
+        subprocess.run(["termux-open-url", address])
+    else:
+        webbrowser.open(address)
+
+
+def quiet(tool):
+    if shutil.which(tool):
+        subprocess.run([tool], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def setup():
+    """Android only: installs the tools, a `tubesaver` command, and the Share handler."""
+    if not TERMUX:
+        sys.exit("--setup is for Termux on Android. For other systems, follow the README.")
+    subprocess.run(["pkg", "install", "-y", "ffmpeg", "nodejs"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-U", *PACKAGES], check=True)
+    HOME.mkdir(exist_ok=True)
+    app = HOME / "tubesaver.py"
+    if Path(__file__).resolve() != app.resolve():
+        shutil.copyfile(__file__, app)
+    shell = f"#!{os.environ['PREFIX']}/bin/sh\n"
+    command = Path(os.environ["PREFIX"], "bin", "tubesaver")
+    command.write_text(shell + f'exec python "{app}" "$@"\n')
+    command.chmod(0o755)
+    share = Path.home() / "bin" / "termux-url-opener"
+    ours = "# TubeSaver share handler\n"
+    if share.exists() and ours not in share.read_text(errors="replace"):
+        print(f"\nYou already have your own {share}, so it was left alone.\nTo use Share with TubeSaver, make it run: tubesaver --open \"$1\"")
+    else:
+        share.parent.mkdir(exist_ok=True)
+        share.write_text(shell + ours + 'exec tubesaver --open "$1"\n')
+        share.chmod(0o755)
+    print("\nTubeSaver is ready.\nIn the YouTube app: Share, then More, then Termux.\nOr type: tubesaver")
+
+
+def main():
+    if "--setup" in sys.argv[1:2]:
+        return setup()
+    shared = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "--open" else ""
+    if running():
+        return show_page(shared)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     except OSError:
-        sys.exit(f"Port {PORT} is busy. TubeSaver may already be running: http://localhost:{PORT}")
-    print(f"TubeSaver is running: http://localhost:{PORT}\nFiles go to {OUT}\nPress Ctrl+C to stop.")
-    if not _termux.exists() and not os.environ.get("TUBESAVER_NO_BROWSER"):
-        webbrowser.open(f"http://localhost:{PORT}")
+        sys.exit(f"Another program is using port {PORT}. Close it, or set TUBESAVER_PORT to a different number.")
+    print(f"TubeSaver is running: http://localhost:{PORT}\nFiles go to {OUT}\nKeep this open while downloading. Press Ctrl+C to stop.")
+    quiet("termux-wake-lock")
+    threading.Thread(target=update_engine, args=(20 * 3600,), daemon=True).start()
+    threading.Timer(0.5, show_page, args=(shared,)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopped.")
+    finally:
+        quiet("termux-wake-unlock")
+
+
+if __name__ == "__main__":
+    main()
