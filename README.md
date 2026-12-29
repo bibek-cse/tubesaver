@@ -2,6 +2,8 @@
 
 Paste a YouTube link and save it as video, a Short, music or an image.
 
+**Website:** <https://bibek-cse.github.io/tubesaver/>
+
 - **Video and Shorts:** 144p to 4K in MP4, WebM or MKV, with optional subtitles, silent video and trimming
 - **Music:** MP3 (128, 192 or 320 kbps), M4A, Opus or WAV, with cover art where the format allows
 - **Images:** covers and still frames
@@ -36,7 +38,7 @@ Then, for every video:
 
 You can also open Termux and type `tubesaver`. Keep Termux open while something is downloading. If Android stops it in the background, set Termux's battery use to **Unrestricted**.
 
-When this site is hosted on GitHub Pages, you can also open it in Chrome and choose **Add to Home screen**, then **Install**. **TubeSaver** then appears in the Share menu under its own name. Download hands the video to the app, so TubeSaver must already be running in Termux.
+You can also open <https://bibek-cse.github.io/tubesaver/> in Chrome and choose **Add to Home screen**, then **Install**. **TubeSaver** then appears in the Share menu under its own name. Download hands the video to the app, so TubeSaver must already be running in Termux.
 
 ## Windows
 
