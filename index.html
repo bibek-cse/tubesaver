@@ -6,6 +6,7 @@
 <title>TubeSaver YouTube downloader</title>
 <meta name="claude:search" content="TubeSaver is a YouTube link tool. Paste a video, Shorts, music or playlist link and it detects the type, offers ready-made combinations of quality and format, opens thumbnails, and builds the download command or runs it through the companion app. Dark, cinematic and animated: a projector beam lights a moving scene that changes with the media type. Also: video downloader, MP3 converter, thumbnail grabber, VidMate alternative.">
 <!--ENGINE-->
+<link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500&display=swap">
 <style>
 @property --f{syntax:'<color>';inherits:true;initial-value:#ff8468}
@@ -39,7 +40,7 @@ summary::after{content:"";width:9px;height:9px;border:solid var(--f);border-widt
 #setup p,#platforms{margin:14px 0}
 #setup a:not(.go){color:var(--f);display:inline-block}
 nav{display:flex;justify-content:space-between;align-items:center}
-nav b{font-size:19px;font-weight:500}nav a{color:var(--soft);padding:10px 0;text-decoration:none}nav a:hover{color:var(--ink)}
+nav b{display:flex;align-items:center;gap:8px;font-size:19px;font-weight:500}nav a{color:var(--soft);padding:10px 0;text-decoration:none}nav a:hover{color:var(--ink)}
 .beam{position:absolute;left:50%;top:-30px;width:min(150vw,1100px);height:min(58vw,470px);margin-left:max(-75vw,-550px);clip-path:polygon(49% 0,51% 0,80% 100%,20% 100%);background:linear-gradient(color-mix(in srgb,var(--f) 62%,#fff),color-mix(in srgb,var(--f) 14%,transparent) 65%,transparent);opacity:.42;transform-origin:50% 0;animation:sway 9s ease-in-out infinite alternate}
 @keyframes sway{0%{transform:rotate(-1.6deg);opacity:.3}40%{opacity:.46}55%{opacity:.36}100%{transform:rotate(1.6deg);opacity:.45}}
 #dust i{position:absolute;width:3px;height:3px;border-radius:50%;background:color-mix(in srgb,var(--f) 40%,#fff);opacity:0;animation:dust 11s linear infinite}
@@ -77,7 +78,7 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;opacity:.07;ba
 </style>
 <div class="box t" aria-hidden="true"></div><div class="box b" aria-hidden="true"></div>
 <header id="hero" class="band"><div class="beam" aria-hidden="true"></div><div id="dust" aria-hidden="true"></div><div class="in">
-<nav><b>TubeSaver</b><button class="go" id="install" hidden>Install</button></nav>
+<nav><b><img src="icon-192.png" width="36" height="36" alt="">TubeSaver</b><button class="go" id="install" hidden>Install</button></nav>
 <dialog id="setup" aria-labelledby="setupTitle">
  <form method="dialog"><button aria-label="Close">×</button></form>
  <h2 id="setupTitle">Install TubeSaver</h2>
@@ -164,6 +165,8 @@ pre{background:#08070a;border:1px solid var(--line);color:#d9d2dc;border-radius:
 <script>
 {
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const nativeApp=location.origin==='https://appassets.androidplatform.net' && !!window.TubeSaverApp;
+let saving=false;
 const mobileAndroid=/android/i.test(navigator.userAgent);
 const token=document.querySelector('meta[name=engine]')?.content;
 const KINDS=[['video','Video'],['short','Shorts'],['music','Music'],['image','Images']];
@@ -244,7 +247,7 @@ const draw=()=>{
  $('mix').innerHTML=im?Object.entries(IMG).map(([v,[n,d]])=>`<button data-g="img" data-v="${v}" aria-pressed="${S.img===v}"><b>${n}</b><span>${d}</span></button>`).join('')
   :MIX[S.k].map(([n,d,s],i)=>`<button data-m="${i}" aria-pressed="${Object.keys(s).every(x=>S[x]===s[x])}"><b>${n}</b><span>${d}</span></button>`).join('');
  $('mix').querySelectorAll('button').forEach((b,i)=>b.style.animationDelay=i*55+'ms');$('fine').hidden=im;
- const gs=mu?['af','br','art']:['q','fmt','snd','sub'];if(L?.list&&L.id)gs.push('list');
+ const gs=mu?['af','br','art']:['q','fmt','snd','sub'];if(!nativeApp&&L?.list&&L.id)gs.push('list');
  if(mu&&S.af!=='mp3')gs.splice(1,1);
  $('groups').innerHTML=gs.map(g=>`<div><h3>${GROUPS[g][0]}</h3><div class="chips">${GROUPS[g][1].map(([v,t])=>btn(g,v,t,g==='q'&&info?.max&&+v>info.max?'disabled title="Not offered for this video"':'')).join('')}</div></div>`).join('');
  $('cutmsg').textContent=cutOK()?'Leave both empty for the whole thing.':'Use times like 1:20, with To later than From.';
@@ -265,13 +268,21 @@ const dock=()=>{
  $('act').hidden=!token&&!!ok;$('act').disabled=!ok;$('act').style.opacity=ok?1:.45;
  $('hint').hidden=!!token||im;
  $('cmdbox').hidden=true;
+ if(nativeApp){
+  $('open').hidden=$('hint').hidden=true;
+  $('act').hidden=false;
+  $('act').disabled=saving||!ok||!L?.id;
+  $('act').textContent=saving?'Saving…':'Download';
+  if(L&&!L.id)$('say').textContent='Paste a single video or Short on Android.';
+  return;
+ }
  if(!token&&mobileAndroid&&ok&&!im){
   const mode=S.k==='music'?(S.af==='mp3'?4:5):({'1080':1,'480':2,'360':2,'144':2,'1440':3,'2160':3,best:3}[S.q]||0);
   $('open').target='_self';
   $('open').textContent=L.id?'Open app':'Playlist unavailable';
   if(L.id){
    const fallback=encodeURIComponent('https://bibek-cse.github.io/tubesaver/?install=android&url='+encodeURIComponent(link()));
-   $('open').href='intent://video/'+L.id+'?mode='+mode+'#Intent;scheme=tubesaver;package=app.tubesaver;S.browser_fallback_url='+fallback+';end';
+   $('open').href='intent://video/'+L.id+'?mode='+mode+'&settings='+encodeURIComponent(JSON.stringify(pack()))+'#Intent;scheme=tubesaver;package=app.tubesaver;S.browser_fallback_url='+fallback+';end';
   }else $('open').removeAttribute('href');
  }};
 
@@ -303,7 +314,23 @@ const flash=(b,t)=>{const o=b.textContent;b.textContent=t;setTimeout(()=>{if(b.t
 const copy=async(b,t)=>{try{await navigator.clipboard.writeText(t);flash(b,'Copied')}catch{flash(b,'Select and copy it')}};
 
 $('copy').onclick=()=>copy($('copy'),command());
-$('act').onclick=async()=>{if(!L||!token)return;
+if(nativeApp){
+ window.tubeProgress=(message,pct,finished)=>{
+  saving=!finished;
+  $('jobs').innerHTML='<h2>Downloads</h2><div class="job"><b>TubeSaver</b><small role="status">'+esc(message)+'</small><i style="--p:'+Number(pct)+'%"></i></div>';
+  dock();
+ };
+ window.tubeShare=data=>{location.hash=encodeURIComponent(data)};
+}
+$('act').onclick=async()=>{
+ if(nativeApp){
+  if(!L?.id||saving)return;
+  window.tubeProgress('Preparing download… Keep TubeSaver open.',0,false);
+  $('jobs').scrollIntoView({block:'center'});
+  window.TubeSaverApp.save(L.id,JSON.stringify(pack()));
+  return;
+ }
+ if(!L||!token)return;
  try{const r=await api('get',{url:link(),name:(info?.title||'YouTube '+(L.id||'playlist'))+' ('+$('sum').children[0].textContent+')',o:pack()});
   jobs.unshift(r);showJobs();$('jobs').scrollIntoView({block:'center'});poll()}
  catch(e){$('say').textContent=e.message;scrollTo({top:0})}};
@@ -327,13 +354,13 @@ const arrive=()=>{
  const m=t.match(/https?:\/\/\S+/);if(!m||!parse(m[0]))return false;
  history.replaceState(null,'',location.pathname);$('url').value=m[0];read();
  if(KINDS.some(x=>x[0]===o.k)){S.k=o.k;for(const g of['q','fmt','snd','sub','af','br','art'])if(GROUPS[g][1].some(x=>x[0]===o[g]))S[g]=o[g];
-  if(IMG[o.img])S.img=o.img;for(const g of['from','to'])if(okT(String(o[g]||'')))$(g).value=S[g]=String(o[g]||'');if(L.list&&L.id)S.list='all'}
+  if(Object.prototype.hasOwnProperty.call(IMG,o.img))S.img=o.img;for(const g of['from','to'])if(okT(String(o[g]||'')))$(g).value=S[g]=String(o[g]||'');if(L.list&&L.id)S.list='all'}
  draw();if(token)$('act').focus({preventScroll:true});return true};
 addEventListener('hashchange',arrive);
 const start=d=>{try{const o=JSON.parse(localStorage.reelkeep||'{}');for(const g of['q','fmt','snd','sub','af','br','art'])if(GROUPS[g][1].some(x=>x[0]===o[g]))S[g]=o[g]}catch{}
  const had=d?.S;if(had)Object.assign(S,had);
  $('url').value=S.url;$('from').value=S.from;$('to').value=S.to;
- if(!token){
+ if(!token&&!nativeApp){
   const device=/android/i.test(navigator.userAgent)?'android':/windows/i.test(navigator.userAgent)?'windows':'';
   const choose=os=>{
    for(const key of ['android','windows']){

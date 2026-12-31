@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['android/**', 'windows/**']
+    paths: ['android/**', 'windows/**', 'index.html', 'tubesaver.py', 'icon-*.png']
 permissions:
   contents: read
 jobs:

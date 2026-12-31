@@ -7,7 +7,7 @@ android {
         minSdk 29
         targetSdk 35
         versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
-        versionName '1.0'
+        versionName '1.1'
         ndk { abiFilters 'arm64-v8a','armeabi-v7a' }
     }
     packaging { jniLibs { useLegacyPackaging = true } }
@@ -20,3 +20,16 @@ dependencies {
     implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
     implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
 }
+
+// Bundle exactly the website UI, with no remote page dependency.
+def bundleUi = tasks.register('bundleUi', Sync) {
+    from('..') { include 'index.html', 'icon-192.png' }
+    into layout.buildDirectory.dir('generated/ui/assets')
+}
+def bundleIcon = tasks.register('bundleIcon', Sync) {
+    from('../icon-512.png') { rename { 'tubesaver.png' } }
+    into layout.buildDirectory.dir('generated/ui/res/drawable-nodpi')
+}
+android.sourceSets.main.assets.srcDir('build/generated/ui/assets')
+android.sourceSets.main.res.srcDir('build/generated/ui/res')
+tasks.named('preBuild').configure { dependsOn bundleUi, bundleIcon }

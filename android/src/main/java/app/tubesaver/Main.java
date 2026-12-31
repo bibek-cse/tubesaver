@@ -2,128 +2,185 @@ package app.tubesaver;
 
 import android.app.Activity;
 import android.content.*;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.view.*;
-import android.widget.*;
+import android.webkit.*;
 import com.yausername.ffmpeg.FFmpeg;
 import com.yausername.youtubedl_android.*;
 import java.io.*;
-import java.util.*;
-import java.util.regex.*;
+import java.net.URL;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONObject;
 import kotlin.Unit;
 
 public class Main extends Activity {
-    private EditText link;
-    private TextView status;
-    private Button save;
-    private Spinner format;
-    private LinearLayout column;
-    private final int accent=Color.rgb(255,171,130);
-    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private TextView label(String text,int size,int color){
-        TextView v=new TextView(this);
-        v.setText(text); v.setTextColor(color); v.setTextSize(size);
-        v.setPadding(0,dp(16),0,dp(12)); column.addView(v);
-        return v;
-    }
+    private static final String BASE="https://appassets.androidplatform.net/";
+    private WebView web;
+    private String pending;
+    private boolean ready;
+    private final AtomicBoolean saving=new AtomicBoolean();
+
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
-        ScrollView scroll=new ScrollView(this);
-        scroll.setBackgroundColor(Color.rgb(18,16,24));
-        column=new LinearLayout(this); column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(24),dp(48),dp(24),dp(48));
-        scroll.addView(column); setContentView(scroll);
-        label("TubeSaver",22,accent);
-        label("Save a YouTube video",30,Color.WHITE);
-        label("Paste a link or share a video from YouTube to TubeSaver.",16,Color.LTGRAY);
-        link=new EditText(this); link.setHint("YouTube link"); link.setSingleLine(true);
-        link.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        column.addView(link);
-        format=new Spinner(this);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
-            new String[]{"MP4 • 720p","MP4 • 1080p","MP4 • 480p","MP4 • up to 4K","Audio • MP3","Audio • M4A"});
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        format.setAdapter(adapter); column.addView(format,-1,dp(76));
-        save=new Button(this); save.setText("Download"); save.setAllCaps(false);
-        GradientDrawable bg=new GradientDrawable(); bg.setColor(accent); bg.setCornerRadius(dp(28));
-        save.setBackground(bg); save.setTextColor(Color.BLACK); column.addView(save,-1,dp(56));
-        status=label("Files go to Downloads / TubeSaver",16,Color.LTGRAY);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        save.setOnClickListener(v->startDownload());
+        web=new WebView(this);
+        web.setBackgroundColor(0xff0b0a0d);
+        web.setOnApplyWindowInsetsListener((v,i)->{
+            v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),
+                         i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
+            return i.consumeSystemWindowInsets();
+        });
+        setContentView(web);
+        WebSettings settings=web.getSettings();
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setDomStorageEnabled(true);
+        settings.setJavaScriptEnabled(true);
+        web.addJavascriptInterface(new Bridge(),"TubeSaverApp");
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !r.getUrl().toString().startsWith(BASE+"index.html#");}
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                Uri uri=r.getUrl();
+                String path=uri.toString();
+                try{
+                    if(path.equals(BASE+"index.html")||path.equals(BASE+"icon-192.png")){
+                        WebResourceResponse response=new WebResourceResponse(
+                            path.endsWith(".png")?"image/png":"text/html","UTF-8",
+                            getAssets().open(uri.getLastPathSegment()));
+                        response.setResponseHeaders(java.util.Collections.singletonMap("Content-Security-Policy",
+                            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https://i.ytimg.com; frame-src 'none'; base-uri 'none'"));
+                        return response;
+                    }
+                }catch(IOException ignored){}
+                if(!r.isForMainFrame() && "https".equals(uri.getScheme()) &&
+                   ("i.ytimg.com".equals(uri.getHost())||"fonts.googleapis.com".equals(uri.getHost())||
+                    "fonts.gstatic.com".equals(uri.getHost())))return null;
+                return new WebResourceResponse("text/plain","UTF-8",null);
+            }
+            @Override public void onPageFinished(WebView v,String url){ready=true;deliver();}
+        });
         accept(getIntent());
+        web.loadUrl(BASE+"index.html");
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);accept(i);}
     private void accept(Intent i){
-        if(Intent.ACTION_VIEW.equals(i.getAction()) && i.getData()!=null){
-            String id=i.getData().getLastPathSegment();
-            if(id!=null && id.matches("[A-Za-z0-9_-]{11}")){
-                link.setText("https://www.youtube.com/watch?v="+id);
-                String mode=i.getData().getQueryParameter("mode");
-                if(mode!=null&&mode.matches("[0-5]"))format.setSelection(Integer.parseInt(mode));
-            }
-        }
-        if(Intent.ACTION_SEND.equals(i.getAction()))link.setText(i.getStringExtra(Intent.EXTRA_TEXT));
-    }
-    private String videoId(){
-        Matcher m=Pattern.compile("https?://[^\\s]+",Pattern.CASE_INSENSITIVE).matcher(link.getText());
-        while(m.find()){
-            Uri u=Uri.parse(m.group()); String h=u.getHost();
-            if(h==null)continue;
-            h=h.toLowerCase(Locale.ROOT).replaceFirst("^(www|m|music)\\.","");
-            List<String> p=u.getPathSegments(); String id=null;
-            if(h.equals("youtu.be")&&!p.isEmpty())id=p.get(0);
-            if(h.equals("youtube.com")&&!p.isEmpty()){
-                if(p.get(0).equals("watch"))id=u.getQueryParameter("v");
-                else if(p.size()>1&&Arrays.asList("shorts","live","embed").contains(p.get(0)))id=p.get(1);
-            }
-            if(id!=null&&id.matches("[A-Za-z0-9_-]{11}"))return id;
-        }
-        return null;
-    }
-    private void report(String s){runOnUiThread(()->status.setText(s));}
-    private void startDownload(){
-        String id=videoId();
-        if(id==null){report("Paste a YouTube video or Shorts link.");return;}
-        int choice=format.getSelectedItemPosition();
-        save.setEnabled(false);save.setAlpha(.6f);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        report("Preparing download… Keep TubeSaver open.");
-        new Thread(()->{
-            File tmp=new File(getCacheDir(),UUID.randomUUID().toString());
+        if(Intent.ACTION_SEND.equals(i.getAction()))pending=i.getStringExtra(Intent.EXTRA_TEXT);
+        if(Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null&&i.getData().isHierarchical()){
+            Uri u=i.getData();
+            String id=u.getLastPathSegment();
+            if(id==null||!id.matches("[A-Za-z0-9_-]{11}"))return;
+            String url="https://www.youtube.com/watch?v="+id;
+            pending=url;
             try{
-                if(!tmp.mkdir())throw new IOException("Cannot create temporary folder");
+                String s=u.getQueryParameter("settings");
+                JSONObject o=new JSONObject(s==null?"{}":s);
+                if(s==null){
+                    int mode=Integer.parseInt(u.getQueryParameter("mode"));
+                    o.put("k",mode>=4?"music":"video");
+                    o.put("q",new String[]{"720","1080","480","2160","720","720"}[mode]);
+                    o.put("af",mode==5?"m4a":"mp3");
+                }
+                pending=o.put("url",url).toString();
+            }catch(Exception ignored){}
+        }
+        deliver();
+    }
+    private void deliver(){
+        if(!ready||pending==null)return;
+        if(pending.length()<8192)web.evaluateJavascript("window.tubeShare("+JSONObject.quote(pending)+")",null);
+        pending=null;
+    }
+    private void report(String s,int pct,boolean done){
+        runOnUiThread(()->{
+            if(isDestroyed())return;
+            if(done)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            web.evaluateJavascript("window.tubeProgress("+JSONObject.quote(s)+","+pct+","+done+")",null);
+        });
+    }
+    private class Bridge {
+        @JavascriptInterface public void save(String id,String json){
+            if(!saving.compareAndSet(false,true))return;
+            runOnUiThread(()->getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+            new Thread(()->download(id,json)).start();
+        }
+    }
+    private static String option(JSONObject o,String key,String allowed)throws Exception{
+        String value=o.getString(key);
+        if(!value.matches(allowed))throw new IllegalArgumentException(key);
+        return value;
+    }
+    private void download(String id,String json){
+        File tmp=new File(getCacheDir(),UUID.randomUUID().toString());
+        try{
+            if(!id.matches("[A-Za-z0-9_-]{11}")||!tmp.mkdir())throw new IOException();
+            JSONObject o=new JSONObject(json);
+            String kind=option(o,"k","image|music|video|short");
+            File result;
+            String mime;
+            if(kind.equals("image")){
+                String size=option(o,"img","maxresdefault|sddefault|hqdefault|mqdefault|oardefault|hq[123]");
+                result=new File(tmp,id+" "+size+".jpg");
+                try(InputStream in=new URL("https://i.ytimg.com/vi/"+id+"/"+size+".jpg").openStream();
+                    OutputStream out=new FileOutputStream(result)){
+                    byte[] buf=new byte[8192];int n;
+                    while((n=in.read(buf))!=-1)out.write(buf,0,n);
+                }
+                mime="image/jpeg";
+            }else{
                 YoutubeDL dl=YoutubeDL.INSTANCE;
                 dl.init(getApplicationContext());FFmpeg.INSTANCE.init(getApplicationContext());
                 YoutubeDLRequest r=new YoutubeDLRequest("https://www.youtube.com/watch?v="+id);
                 r.addOption("--no-playlist");r.addOption("--no-mtime");r.addOption("--newline");
                 r.addOption("-o",new File(tmp,"%(title).100B [%(id)s].%(ext)s").getPath());
-                String ext=choice==4?"mp3":choice==5?"m4a":"mp4";
-                if(choice>=4){r.addOption("-x");r.addOption("--audio-format",ext);}
-                else{
-                    int height=new int[]{720,1080,480,2160}[choice];
-                    r.addOption("-f","bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
-                    r.addOption("-S","res:"+height+",vcodec:h264");
-                    r.addOption("--merge-output-format","mp4");r.addOption("--remux-video","mp4");
+                String ext;
+                if(kind.equals("music")){
+                    ext=option(o,"af","mp3|m4a|opus|wav");
+                    mime=ext.equals("mp3")?"audio/mpeg":ext.equals("m4a")?"audio/mp4":"audio/"+ext;
+                    r.addOption("-x");r.addOption("--audio-format",ext);
+                    if(ext.equals("mp3"))r.addOption("--audio-quality",option(o,"br","128|192|320")+"K");
+                    if("yes".equals(o.optString("art"))){
+                        r.addOption("--embed-metadata");
+                        if(!ext.equals("wav"))r.addOption("--embed-thumbnail");
+                    }
+                }else{
+                    ext=option(o,"fmt","mp4|webm|mkv");
+                    mime=ext.equals("mkv")?"video/x-matroska":"video/"+ext;
+                    String q=option(o,"q","best|2160|1440|1080|720|480|360|144");
+                    boolean silent="off".equals(o.optString("snd")),webm=ext.equals("webm");
+                    r.addOption("-f",webm?(silent?"bv[ext=webm]":"bv[ext=webm]+ba[ext=webm]"):(silent?"bv":"bv*+ba/b"));
+                    r.addOption("-S",(q.equals("best")?"res":"res:"+q)+(webm?",fps,vcodec:vp9":",fps,vcodec:h264,acodec:aac"));
+                    if(!silent)r.addOption("--merge-output-format",ext);
+                    if(!webm)r.addOption("--remux-video",ext);
+                    String sub=option(o,"sub","none|en|hi|bn");
+                    if(!sub.equals("none")){
+                        r.addOption("--write-subs");r.addOption("--write-auto-subs");
+                        r.addOption("--sub-langs",sub);r.addOption("--embed-subs");
+                    }
+                }
+                String time="([0-9]{1,4}(:[0-9]{2}){0,2})?";
+                String start=option(o,"from",time),end=option(o,"to",time);
+                if(!start.isEmpty()||!end.isEmpty()){
+                    r.addOption("--download-sections","*"+(start.isEmpty()?"0":start)+"-"+(end.isEmpty()?"inf":end));
+                    r.addOption("--force-keyframes-at-cuts");
                 }
                 dl.execute(r,null,(pct,eta,line)->{
-                    if(pct>=0)report("Downloading  "+Math.round(pct)+"%");return Unit.INSTANCE;
+                    if(pct>=0)report("Downloading  "+Math.round(pct)+"%",Math.round(pct),false);
+                    return Unit.INSTANCE;
                 });
                 File[] files=tmp.listFiles(f->f.getName().endsWith("."+ext)&&f.length()>0);
-                if(files==null||files.length!=1)throw new IOException("No completed file");
-                publish(files[0],choice==4?"audio/mpeg":choice==5?"audio/mp4":"video/mp4");
-                report("Saved in Downloads / TubeSaver\n"+files[0].getName());
-            }catch(Exception e){
-                String reason=String.valueOf(e.getMessage());
-                report(reason.contains("403")?"YouTube refused the download. Try again later.":"Couldn’t save this video. Check your connection and available space, then retry.");
-            }finally{
-                File[] files=tmp.listFiles();if(files!=null)for(File f:files)f.delete();tmp.delete();
-                runOnUiThread(()->{save.setEnabled(true);save.setAlpha(1);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);});
+                if(files==null||files.length!=1)throw new IOException();
+                result=files[0];
             }
-        }).start();
+            publish(result,mime);
+            report("Saved in Downloads / TubeSaver • "+result.getName(),100,true);
+        }catch(Exception e){
+            report(String.valueOf(e.getMessage()).contains("403")?"YouTube refused this download. Try later.":"Could not save this selection. Check your connection or try another format.",0,true);
+        }finally{
+            File[] files=tmp.listFiles();if(files!=null)for(File f:files)f.delete();tmp.delete();
+            saving.set(false);
+        }
     }
     private void publish(File f,String mime)throws IOException{
         ContentResolver cr=getContentResolver();

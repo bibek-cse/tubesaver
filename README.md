@@ -8,7 +8,7 @@
 2. In YouTube, tap **Share → TubeSaver**. Or open TubeSaver and paste a link.
 3. Choose a format and tap **Download**. Keep the app open until it finishes.
 
-Works on Android 10 or newer on ARM phones and tablets. The app accepts single videos and Shorts. Choose MP4, MP3 or M4A. The available quality depends on the source. Files appear in **Downloads → TubeSaver**. No Termux or separate downloads are needed.
+Works on Android 10 or newer on ARM phones and tablets. The app accepts single videos and Shorts. Use the same animated interface and format presets as the website. The app also supports image downloads, trimming and audio settings. The available quality depends on the source. Files appear in **Downloads → TubeSaver**. No Termux or separate downloads are needed.
 
 ## Windows
 

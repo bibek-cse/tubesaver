@@ -1,5 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $root = (New-Item -ItemType Directory -Path payload -Force).FullName
+# ICO supports embedded PNG. Preserve the original projector logo pixel for pixel.
+$png = [IO.File]::ReadAllBytes((Resolve-Path 'icon-192.png').Path)
+[byte[]]$ico = @(0,0,1,0,1,0,192,192,0,0,1,0,32,0) + [BitConverter]::GetBytes([int]$png.Length) + @(22,0,0,0) + $png
+[IO.File]::WriteAllBytes("$root\TubeSaver.ico",$ico)
 $py = python -c "import sys; print(sys.base_prefix)"
 Copy-Item "$py\python*.exe","$py\*.dll","$py\LICENSE.txt","tubesaver.py","windows\start.pyw" $root
 Copy-Item "$py\DLLs" $root -Recurse

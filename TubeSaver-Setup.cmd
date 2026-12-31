@@ -32,7 +32,7 @@ function Find-Python {
 Write-Host 'Downloading TubeSaver...'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -UseBasicParsing 'https://bibek-cse.github.io/tubesaver/tubesaver.py' -OutFile 'app.tmp'
-if ((Get-FileHash 'app.tmp' -Algorithm SHA256).Hash -ne 'd359e8491b18b8dd2a0f75cbab63908efac997d1c9e14a06445aebf338ba0f95') {
+if ((Get-FileHash 'app.tmp' -Algorithm SHA256).Hash -ne '95598429fe8944af47330b9a66b4daafa268047c7fa7444e68d8df0a7fb6eda4') {
     throw 'The app and installer versions differ. Download the latest installer and try again.'
 }
 if (!(Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) { Install-Tool 'Gyan.FFmpeg' }
