@@ -58,6 +58,14 @@ public class Main extends Activity {
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);accept(i);}
     private void accept(Intent i){
+        if(Intent.ACTION_VIEW.equals(i.getAction()) && i.getData()!=null){
+            String id=i.getData().getLastPathSegment();
+            if(id!=null && id.matches("[A-Za-z0-9_-]{11}")){
+                link.setText("https://www.youtube.com/watch?v="+id);
+                String mode=i.getData().getQueryParameter("mode");
+                if(mode!=null&&mode.matches("[0-5]"))format.setSelection(Integer.parseInt(mode));
+            }
+        }
         if(Intent.ACTION_SEND.equals(i.getAction()))link.setText(i.getStringExtra(Intent.EXTRA_TEXT));
     }
     private String videoId(){

@@ -488,10 +488,8 @@ summary::after{content:"";width:9px;height:9px;border:solid var(--f);border-widt
 #setup form{float:right}
 #setup button:not(.go){background:transparent;border:1px solid var(--line);border-radius:18px;padding:0 14px}
 #setup button[aria-pressed=true]{border-color:var(--f);color:var(--f)}
-#setup p,#platforms,#bootstrap{margin:14px 0}
+#setup p,#platforms{margin:14px 0}
 #setup a:not(.go){color:var(--f);display:inline-block}
-#bootstrap{display:block;padding:12px;background:#0b0a0d;overflow-wrap:anywhere;user-select:all;font-size:13px;border-radius:10px}
-#shortcut{display:block;margin-bottom:12px}
 nav{display:flex;justify-content:space-between;align-items:center}
 nav b{font-size:19px;font-weight:500}nav a{color:var(--soft);padding:10px 0;text-decoration:none}nav a:hover{color:var(--ink)}
 .beam{position:absolute;left:50%;top:-30px;width:min(150vw,1100px);height:min(58vw,470px);margin-left:max(-75vw,-550px);clip-path:polygon(49% 0,51% 0,80% 100%,20% 100%);background:linear-gradient(color-mix(in srgb,var(--f) 62%,#fff),color-mix(in srgb,var(--f) 14%,transparent) 65%,transparent);opacity:.42;transform-origin:50% 0;animation:sway 9s ease-in-out infinite alternate}
@@ -537,20 +535,15 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;opacity:.07;ba
  <h2 id="setupTitle">Install TubeSaver</h2>
  <div id="platforms"><button id="android">Android</button><button id="windows">Windows</button></div>
  <section id="androidSteps" hidden>
-  <p>1. Install <a href="https://f-droid.org/packages/com.termux/" target="_blank" rel="noopener">Termux from F-Droid</a> and open it.</p>
-  <p>2. Paste the command below into Termux, press Enter and allow file access. It installs Python, FFmpeg, Node.js and the download engine.</p>
-  <code id="bootstrap">pkg update -y &amp;&amp; pkg install -y python python-pip curl &amp;&amp; (cd "$HOME" &amp;&amp; curl -fsSL https://bibek-cse.github.io/tubesaver/tubesaver.py -o .tubesaver-install.py &amp;&amp; python .tubesaver-install.py --setup &amp;&amp; tubesaver)</code>
-  <button class="go" id="copySetup">Copy setup command</button>
-  <p>Next time, share from YouTube to Termux or type <b>tubesaver</b> in Termux.</p>
+  <p>Open <b>TubeSaver.apk</b> and confirm Install. If Android asks, allow this browser to install the app.</p>
+  <p>In YouTube, tap <b>Share → TubeSaver</b>, then Download.</p>
+  <a class="go" id="androidFile" href="https://github.com/bibek-cse/tubesaver/releases/latest/download/TubeSaver.apk">Download APK</a>
  </section>
  <section id="windowsSteps" hidden>
-  <p>Open <b>TubeSaver-Setup.cmd</b> and approve the system prompts. Setup uses WinGet to install missing tools, adds the download engine and creates a desktop shortcut.</p>
-  <a class="go" id="installer" href="./TubeSaver-Setup.cmd" download>Download Windows installer</a>
-  <p>Next time, launch TubeSaver from your desktop. Keep its window open while downloading.</p>
+  <p>Open <b>TubeSaver-Setup.exe</b> to install. TubeSaver opens automatically and adds a desktop shortcut.</p>
+  <a class="go" id="windowsFile" href="https://github.com/bibek-cse/tubesaver/releases/latest/download/TubeSaver-Setup.exe">Download for Windows</a>
  </section>
- <p id="resume" hidden>When TubeSaver opens, return here and tap Download to send your link and settings.</p>
- <button id="shortcut" hidden>Add website shortcut</button>
- <a href="https://github.com/bibek-cse/tubesaver#readme" target="_blank" rel="noopener">Setup guide for all devices</a>
+ <p><a href="https://github.com/bibek-cse/tubesaver/releases/latest" target="_blank" rel="noopener">Preview release and checksums</a></p>
 </dialog>
 <div class="stage" aria-hidden="true"><div id="plate"><i class="groove"></i>
 <svg class="art" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="sk" x2="0" y2="1"><stop stop-color="#0d0b14"/><stop offset=".45" stop-color="#2a2233"/><stop offset=".8" style="stop-color:var(--f)"/></linearGradient><radialGradient id="gl"><stop stop-color="#fff" stop-opacity=".75"/><stop offset=".35" style="stop-color:var(--f)" stop-opacity=".45"/><stop offset="1" style="stop-color:var(--f)" stop-opacity="0"/></radialGradient></defs>
@@ -616,13 +609,14 @@ pre{background:#08070a;border:1px solid var(--line);color:#d9d2dc;border-radius:
 @media(max-width:480px){#dock .go{padding:12px 18px}}
 </style>
 <details id="cmdbox"><summary>Your download command</summary><p>It updates as you choose. Paste it into a terminal that has yt-dlp and ffmpeg.</p><pre id="cmd"></pre><button id="copy">Copy command</button></details>
-<p id="hint">Downloads run in the TubeSaver app on this device. <a id="guide" href="#setup">Set it up once</a>, then Download opens it with your choices.</p>
+<p id="hint">Downloads run in the TubeSaver app on this device. <a id="guide" href="#setup">Set it up once</a>, then open your link in TubeSaver.</p>
 </div></main>
 <div id="dock"><div class="in"><div id="sum" aria-live="polite"><b></b><span></span></div><button class="go" id="act">Download</button><a class="go" id="open" target="_blank" rel="noopener" hidden>Open image</a></div></div>
 
 <script>
 {
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const mobileAndroid=/android/i.test(navigator.userAgent);
 const token=document.querySelector('meta[name=engine]')?.content;
 const KINDS=[['video','Video'],['short','Shorts'],['music','Music'],['image','Images']];
 const Q=[['best','Best'],['2160','4K'],['1440','1440p'],['1080','1080p'],['720','720p'],['480','480p'],['360','360p'],['144','144p']];
@@ -722,7 +716,16 @@ const dock=()=>{
  $('open').hidden=token||!ok;if(ok&&!token){$('open').href=im?imgURL(S.img):'http://localhost:8765/#'+encodeURIComponent(JSON.stringify({...pack(),url:link()}));$('open').textContent=im?'Open image':'Download'}
  $('act').hidden=!token&&!!ok;$('act').disabled=!ok;$('act').style.opacity=ok?1:.45;
  $('hint').hidden=!!token||im;
- $('cmdbox').hidden=im||!ok||!!token;if(!im&&ok)$('cmd').textContent=command()};
+ $('cmdbox').hidden=true;
+ if(!token&&mobileAndroid&&ok&&!im){
+  const mode=S.k==='music'?(S.af==='mp3'?4:5):({'1080':1,'480':2,'360':2,'144':2,'1440':3,'2160':3,best:3}[S.q]||0);
+  $('open').target='_self';
+  $('open').textContent=L.id?'Open app':'Playlist unavailable';
+  if(L.id){
+   const fallback=encodeURIComponent('https://bibek-cse.github.io/tubesaver/?install=android&url='+encodeURIComponent(link()));
+   $('open').href='intent://video/'+L.id+'?mode='+mode+'#Intent;scheme=tubesaver;package=app.tubesaver;S.browser_fallback_url='+fallback+';end';
+  }else $('open').removeAttribute('href');
+ }};
 
 const api=async(p,body)=>{const r=await fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json','X-TubeSaver':token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw Error(j.error||'Something went wrong');return j};
 const read=(pick=true)=>{
@@ -789,23 +792,21 @@ const start=d=>{try{const o=JSON.parse(localStorage.reelkeep||'{}');for(const g 
     $(key+'Steps').hidden=key!==os;
     $(key).setAttribute('aria-pressed',String(key===os));
    }
-   $('resume').hidden=!os;
+
   };
-  for(const key of ['android','windows'])$(key).onclick=()=>choose(key);
-  $('copySetup').onclick=()=>copy($('copySetup'),$('bootstrap').textContent);
+  for(const key of ['android','windows'])$(key).onclick=()=>{choose(key);$(key+'File').click()};
+
   $('install').hidden=false;
+  if(mobileAndroid)$('hint').append(' Android supports single videos and Shorts. Confirm quality in the app.');
   $('install').onclick=()=>{
    choose(device);$('setup').showModal();
-   if(device==='windows')$('installer').click();
+   if(device)$(device+'File').click();
   };
   $('guide').onclick=e=>{e.preventDefault();choose(device);$('setup').showModal()};
-  addEventListener('beforeinstallprompt',e=>{
-   e.preventDefault();$('shortcut').hidden=false;
-   $('shortcut').onclick=async()=>{$('shortcut').hidden=true;await e.prompt()};
-  });
-  addEventListener('appinstalled',()=>{$('shortcut').hidden=true});
  }
+ const needsInstall=!token&&new URLSearchParams(location.search).get('install')==='android';
  if(!arrive())read(!had);
+ if(needsInstall)$('guide').click();
  if(token){api('jobs',{}).then(r=>{jobs=r.jobs;showJobs();poll()}).catch(()=>{});
   api('health',{}).then(r=>{$('warn').hidden=!r.problems.length;$('warn').textContent=r.problems.join(' ')}).catch(()=>{})}
  if(/\.github\.io$/.test(location.hostname)){const l=document.createElement('link');l.rel='manifest';l.href='manifest.webmanifest';document.head.append(l);navigator.serviceWorker?.register('sw.js').catch(()=>{})}};

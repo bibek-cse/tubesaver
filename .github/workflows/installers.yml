@@ -20,6 +20,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - name: Bundle a verified yt-dlp release with the Android runtime
+        run: |
+          mkdir -p android/src/main/res/raw
+          cd android/src/main/res/raw
+          curl -fLsS --retry 3 https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp -o ytdlp
+          echo '64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf  ytdlp' | sha256sum -c -
       - run: gradle -p android assembleRelease --stacktrace
       - name: Sign APK
         env:
