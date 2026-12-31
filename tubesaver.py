@@ -482,6 +482,16 @@ summary::after{content:"";width:9px;height:9px;border:solid var(--f);border-widt
 <style>
 #hero{position:relative;overflow:hidden;text-align:center;padding-top:16px;background:radial-gradient(70% 46% at 50% 44%,color-mix(in srgb,var(--f) 17%,transparent),transparent)}
 #hero .in{position:relative;max-width:760px}
+#install{padding:8px 20px;min-height:44px}
+#setup{background:#19171e;color:var(--ink);text-align:left;border:1px solid var(--line);border-radius:22px;width:min(92vw,480px);max-height:90dvh;padding:22px}
+#setup::backdrop{background:#000b}
+#setup form{float:right}
+#setup button:not(.go){background:transparent;border:1px solid var(--line);border-radius:18px;padding:0 14px}
+#setup button[aria-pressed=true]{border-color:var(--f);color:var(--f)}
+#setup p,#platforms,#bootstrap{margin:14px 0}
+#setup a:not(.go){color:var(--f);display:inline-block}
+#bootstrap{display:block;padding:12px;background:#0b0a0d;overflow-wrap:anywhere;user-select:all;font-size:13px;border-radius:10px}
+#shortcut{display:block;margin-bottom:12px}
 nav{display:flex;justify-content:space-between;align-items:center}
 nav b{font-size:19px;font-weight:500}nav a{color:var(--soft);padding:10px 0;text-decoration:none}nav a:hover{color:var(--ink)}
 .beam{position:absolute;left:50%;top:-30px;width:min(150vw,1100px);height:min(58vw,470px);margin-left:max(-75vw,-550px);clip-path:polygon(49% 0,51% 0,80% 100%,20% 100%);background:linear-gradient(color-mix(in srgb,var(--f) 62%,#fff),color-mix(in srgb,var(--f) 14%,transparent) 65%,transparent);opacity:.42;transform-origin:50% 0;animation:sway 9s ease-in-out infinite alternate}
@@ -521,7 +531,27 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;opacity:.07;ba
 </style>
 <div class="box t" aria-hidden="true"></div><div class="box b" aria-hidden="true"></div>
 <header id="hero" class="band"><div class="beam" aria-hidden="true"></div><div id="dust" aria-hidden="true"></div><div class="in">
-<nav><b>TubeSaver</b><a href="https://github.com/bibek-cse/tubesaver#readme" id="getlink">Setup guide</a></nav>
+<nav><b>TubeSaver</b><button class="go" id="install" hidden>Install</button></nav>
+<dialog id="setup" aria-labelledby="setupTitle">
+ <form method="dialog"><button aria-label="Close">×</button></form>
+ <h2 id="setupTitle">Install TubeSaver</h2>
+ <div id="platforms"><button id="android">Android</button><button id="windows">Windows</button></div>
+ <section id="androidSteps" hidden>
+  <p>1. Install <a href="https://f-droid.org/packages/com.termux/" target="_blank" rel="noopener">Termux from F-Droid</a> and open it.</p>
+  <p>2. Paste the command below into Termux, press Enter and allow file access. It installs Python, FFmpeg, Node.js and the download engine.</p>
+  <code id="bootstrap">pkg update -y &amp;&amp; pkg install -y python python-pip curl &amp;&amp; (cd "$HOME" &amp;&amp; curl -fsSL https://bibek-cse.github.io/tubesaver/tubesaver.py -o .tubesaver-install.py &amp;&amp; python .tubesaver-install.py --setup &amp;&amp; tubesaver)</code>
+  <button class="go" id="copySetup">Copy setup command</button>
+  <p>Next time, share from YouTube to Termux or type <b>tubesaver</b> in Termux.</p>
+ </section>
+ <section id="windowsSteps" hidden>
+  <p>Open <b>TubeSaver-Setup.cmd</b> and approve the system prompts. Setup uses WinGet to install missing tools, adds the download engine and creates a desktop shortcut.</p>
+  <a class="go" id="installer" href="./TubeSaver-Setup.cmd" download>Download Windows installer</a>
+  <p>Next time, launch TubeSaver from your desktop. Keep its window open while downloading.</p>
+ </section>
+ <p id="resume" hidden>When TubeSaver opens, return here and tap Download to send your link and settings.</p>
+ <button id="shortcut" hidden>Add website shortcut</button>
+ <a href="https://github.com/bibek-cse/tubesaver#readme" target="_blank" rel="noopener">Setup guide for all devices</a>
+</dialog>
 <div class="stage" aria-hidden="true"><div id="plate"><i class="groove"></i>
 <svg class="art" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="sk" x2="0" y2="1"><stop stop-color="#0d0b14"/><stop offset=".45" stop-color="#2a2233"/><stop offset=".8" style="stop-color:var(--f)"/></linearGradient><radialGradient id="gl"><stop stop-color="#fff" stop-opacity=".75"/><stop offset=".35" style="stop-color:var(--f)" stop-opacity=".45"/><stop offset="1" style="stop-color:var(--f)" stop-opacity="0"/></radialGradient></defs>
 <path fill="url(#sk)" d="M-40-20h400v220H-40z"/><g fill="#fff" opacity=".7"><circle cx="40" cy="22" r=".8"/><circle cx="92" cy="38" r=".6"/><circle cx="128" cy="14" r=".9"/><circle cx="206" cy="26" r=".7"/><circle cx="252" cy="12" r=".8"/><circle cx="290" cy="42" r=".6"/></g>
@@ -586,7 +616,7 @@ pre{background:#08070a;border:1px solid var(--line);color:#d9d2dc;border-radius:
 @media(max-width:480px){#dock .go{padding:12px 18px}}
 </style>
 <details id="cmdbox"><summary>Your download command</summary><p>It updates as you choose. Paste it into a terminal that has yt-dlp and ffmpeg.</p><pre id="cmd"></pre><button id="copy">Copy command</button></details>
-<p id="hint">Downloads run in the TubeSaver app on this device. <a href="https://github.com/bibek-cse/tubesaver#readme">Set it up once</a>, then Download opens it with your choices.</p>
+<p id="hint">Downloads run in the TubeSaver app on this device. <a id="guide" href="#setup">Set it up once</a>, then Download opens it with your choices.</p>
 </div></main>
 <div id="dock"><div class="in"><div id="sum" aria-live="polite"><b></b><span></span></div><button class="go" id="act">Download</button><a class="go" id="open" target="_blank" rel="noopener" hidden>Open image</a></div></div>
 
@@ -752,7 +782,29 @@ addEventListener('hashchange',arrive);
 const start=d=>{try{const o=JSON.parse(localStorage.reelkeep||'{}');for(const g of['q','fmt','snd','sub','af','br','art'])if(GROUPS[g][1].some(x=>x[0]===o[g]))S[g]=o[g]}catch{}
  const had=d?.S;if(had)Object.assign(S,had);
  $('url').value=S.url;$('from').value=S.from;$('to').value=S.to;
- $('getlink').hidden=!!token;
+ if(!token){
+  const device=/android/i.test(navigator.userAgent)?'android':/windows/i.test(navigator.userAgent)?'windows':'';
+  const choose=os=>{
+   for(const key of ['android','windows']){
+    $(key+'Steps').hidden=key!==os;
+    $(key).setAttribute('aria-pressed',String(key===os));
+   }
+   $('resume').hidden=!os;
+  };
+  for(const key of ['android','windows'])$(key).onclick=()=>choose(key);
+  $('copySetup').onclick=()=>copy($('copySetup'),$('bootstrap').textContent);
+  $('install').hidden=false;
+  $('install').onclick=()=>{
+   choose(device);$('setup').showModal();
+   if(device==='windows')$('installer').click();
+  };
+  $('guide').onclick=e=>{e.preventDefault();choose(device);$('setup').showModal()};
+  addEventListener('beforeinstallprompt',e=>{
+   e.preventDefault();$('shortcut').hidden=false;
+   $('shortcut').onclick=async()=>{$('shortcut').hidden=true;await e.prompt()};
+  });
+  addEventListener('appinstalled',()=>{$('shortcut').hidden=true});
+ }
  if(!arrive())read(!had);
  if(token){api('jobs',{}).then(r=>{jobs=r.jobs;showJobs();poll()}).catch(()=>{});
   api('health',{}).then(r=>{$('warn').hidden=!r.problems.length;$('warn').textContent=r.problems.join(' ')}).catch(()=>{})}
@@ -793,6 +845,14 @@ def setup():
     """Android only: installs the tools, a `tubesaver` command, and the Share handler."""
     if not TERMUX:
         sys.exit("--setup is for Termux on Android. For other systems, follow the README.")
+    if not _termux.is_dir():
+        subprocess.run(["termux-setup-storage"], check=True)
+        for _ in range(120):
+            if _termux.is_dir() and os.access(_termux, os.W_OK):
+                break
+            time.sleep(0.5)
+    if not _termux.is_dir() or not os.access(_termux, os.W_OK):
+        sys.exit("Allow Termux file access in Android Settings, then repeat setup.")
     subprocess.run(["pkg", "install", "-y", "ffmpeg", "nodejs"], check=True)
     subprocess.run([sys.executable, "-m", "pip", "install", "-U", *PACKAGES], check=True)
     HOME.mkdir(exist_ok=True)

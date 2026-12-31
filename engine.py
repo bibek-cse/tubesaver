@@ -481,6 +481,14 @@ def setup():
     """Android only: installs the tools, a `tubesaver` command, and the Share handler."""
     if not TERMUX:
         sys.exit("--setup is for Termux on Android. For other systems, follow the README.")
+    if not _termux.is_dir():
+        subprocess.run(["termux-setup-storage"], check=True)
+        for _ in range(120):
+            if _termux.is_dir() and os.access(_termux, os.W_OK):
+                break
+            time.sleep(0.5)
+    if not _termux.is_dir() or not os.access(_termux, os.W_OK):
+        sys.exit("Allow Termux file access in Android Settings, then repeat setup.")
     subprocess.run(["pkg", "install", "-y", "ffmpeg", "nodejs"], check=True)
     subprocess.run([sys.executable, "-m", "pip", "install", "-U", *PACKAGES], check=True)
     HOME.mkdir(exist_ok=True)

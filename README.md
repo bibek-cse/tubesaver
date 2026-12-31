@@ -13,52 +13,27 @@ Paste a YouTube link and save it as video, a Short, music or an image.
 
 A web page can't pull video files out of YouTube, so the real work happens in a small free app on your own device. `tubesaver.py` opens the TubeSaver screen in your browser, with a Download button, live progress and a list of your downloads. Files are saved to a `TubeSaver` folder inside Downloads.
 
-First, download [`tubesaver.py`](tubesaver.py) from this repository into your Downloads folder. Then follow the steps for your device.
+## One-time setup
 
-## Android
+Open [TubeSaver](https://bibek-cse.github.io/tubesaver/) and tap **Install**. The website detects Android or Windows. You can also choose your device manually in the setup panel. Installing a browser shortcut alone doesn't install the download engine.
 
-Set it up once:
+### Android
 
-1. Install Termux from F-Droid or its GitHub page. Open it, run this, and allow file access:
+1. Open the [Termux installer page](https://f-droid.org/packages/com.termux/), install Termux and open it.
+2. In TubeSaver, tap **Copy setup command**. Paste it into Termux, press Enter and allow storage access. This installs the tools, creates the TubeSaver command and opens the app.
+3. Next time, use **Share → Termux** from YouTube or type `tubesaver` in Termux. Keep Termux running during downloads. Setup preserves any custom Termux share handler.
 
-   ```sh
-   termux-setup-storage
-   ```
+### Windows
 
-2. Install TubeSaver and add it to Share:
+1. **Install** downloads [TubeSaver-Setup.cmd](TubeSaver-Setup.cmd). Open the downloaded file and approve the prompts. Windows needs WinGet (App Installer) if Python or FFmpeg is missing.
+2. Setup verifies the app file, installs Python and FFmpeg if needed, installs yt-dlp, EJS, Mutagen and Deno in a private environment under `%LOCALAPPDATA%\TubeSaver`, creates a desktop shortcut and launches TubeSaver.
+3. Next time, use the desktop shortcut. Keep the console open while downloading.
 
-   ```sh
-   pkg install -y python && python ~/storage/downloads/tubesaver.py --setup
-   ```
+### Try a link
 
-Then, for every video:
+Paste your own video URL into the local app, pick a format and tap **Download**. If you already pasted a link on the website, return there after setup and tap **Download** to transfer it and your choices, then confirm in the local app.
 
-1. In the YouTube app, tap **Share**, then **More**, then **Termux**. TubeSaver starts and opens with the video filled in.
-2. Pick a combination and tap **Download**.
-
-You can also open Termux and type `tubesaver`. Keep Termux open while something is downloading. If Android stops it in the background, set Termux's battery use to **Unrestricted**.
-
-You can also open <https://bibek-cse.github.io/tubesaver/> in Chrome and choose **Add to Home screen**, then **Install**. **TubeSaver** then appears in the Share menu under its own name. Download hands the video to the app, so TubeSaver must already be running in Termux.
-
-## Windows
-
-1. Install Python, Node.js and ffmpeg (needed only once):
-
-   ```bat
-   winget install Python.Python.3.13 OpenJS.NodeJS.LTS Gyan.FFmpeg
-   ```
-
-2. Open a new Command Prompt and add the download engine:
-
-   ```bat
-   py -m pip install -U yt-dlp yt-dlp-ejs mutagen
-   ```
-
-3. Start the app. Your browser opens by itself:
-
-   ```bat
-   py %USERPROFILE%\Downloads\tubesaver.py
-   ```
+For Mac or Linux, download [tubesaver.py](tubesaver.py) into Downloads first.
 
 ## Mac
 
@@ -106,11 +81,11 @@ TubeSaver updates [yt-dlp](https://github.com/yt-dlp/yt-dlp), its download engin
 
 Some videos can't be saved: private, members-only, paid, DRM-protected and age-restricted videos, videos blocked in your country, and live streams that haven't ended. YouTube also refuses some networks for a while.
 
-If every video fails, run step 2 for your device again.
+If every video fails, repeat setup for your device.
 
 ## Changing the code
 
-`index.html` is the screen and `engine.py` is the local server. `manifest.webmanifest`, `sw.js` and the icons make the hosted site installable. After editing either one, run `python build.py` to rebuild `tubesaver.py`.
+`index.html` is the screen and `engine.py` is the local server. `manifest.webmanifest`, `sw.js` and the icons make the hosted site installable. After editing either one, run `python build.py` to rebuild `tubesaver.py` and refresh the hash in `TubeSaver-Setup.cmd`.
 
 ## What you can save
 
