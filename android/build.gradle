@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' version '8.9.2' }
+android {
+    namespace 'app.tubesaver'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.tubesaver'
+        minSdk 29
+        targetSdk 35
+        versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a','armeabi-v7a','x86_64','x86' }
+    }
+    packaging { jniLibs { useLegacyPackaging = true } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+    implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+}
